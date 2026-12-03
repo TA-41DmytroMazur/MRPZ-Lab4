@@ -109,6 +109,9 @@ public class BookingsController : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>
+    /// Скасовує майбутнє бронювання аудиторії за його ідентифікатором (KHPT-25).
+    /// </summary>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -130,7 +133,12 @@ public class BookingsController : ControllerBase
                 break;
         }
 
-        await _bookingRepository.DeleteAsync(id);
+        var deleted = await _bookingRepository.DeleteAsync(id);
+        if (!deleted)
+        {
+            return NotFound(new { message = $"Бронювання з ID {id} не знайдено." });
+        }
+
         return NoContent();
     }
 }

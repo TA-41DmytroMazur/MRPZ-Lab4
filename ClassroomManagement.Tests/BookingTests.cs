@@ -314,4 +314,25 @@ public class BookingTests
         // Assert
         result.ResultType.Should().Be(BookingValidationResultType.BadRequest);
     }
+
+    [Fact] // KHPT-25 (AI Code Review): Коректна нормалізація DateTimeKind.Local до UTC при перевірці скасування
+    public async Task ValidateCancellationAsync_LocalFutureStartTime_ShouldNormalizeToUtcAndReturnValid()
+    {
+        // Arrange
+        var localStart = DateTime.Now.AddHours(2);
+        var booking = await _bookingRepo.AddAsync(new Booking
+        {
+            ClassroomId = _sampleClassroomId,
+            ReservedBy = "Доц. Коваленко",
+            StartTime = localStart,
+            EndTime = localStart.AddHours(1)
+        });
+
+        // Act
+        var result = await _validator.ValidateCancellationAsync(booking.Id);
+
+        // Assert
+        result.ResultType.Should().Be(BookingValidationResultType.Valid);
+        result.ErrorMessage.Should().BeNull();
+    }
 }

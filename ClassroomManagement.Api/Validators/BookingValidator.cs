@@ -66,6 +66,9 @@ public class BookingValidator
         return new BookingValidationResult(BookingValidationResultType.Valid, null);
     }
 
+    /// <summary>
+    /// Валідує можливість скасування бронювання (існування запису та початок у майбутньому за UTC).
+    /// </summary>
     public async Task<BookingValidationResult> ValidateCancellationAsync(Guid bookingId)
     {
         if (bookingId == Guid.Empty)
@@ -79,11 +82,19 @@ public class BookingValidator
             return new BookingValidationResult(BookingValidationResultType.NotFound, $"Бронювання з ID {bookingId} не знайдено.");
         }
 
-        if (booking.StartTime <= DateTime.UtcNow)
+        var startTimeUtc = NormalizeToUtc(booking.StartTime);
+        if (startTimeUtc <= DateTime.UtcNow)
         {
             return new BookingValidationResult(BookingValidationResultType.BadRequest, "Неможливо скасувати бронювання, яке вже почалося або завершилося.");
         }
 
         return new BookingValidationResult(BookingValidationResultType.Valid, null);
     }
+
+    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 }
