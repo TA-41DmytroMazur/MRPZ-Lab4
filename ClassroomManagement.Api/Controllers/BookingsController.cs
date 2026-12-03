@@ -108,4 +108,37 @@ public class BookingsController : ControllerBase
 
         return Ok(response);
     }
+
+    /// <summary>
+    /// Скасовує майбутнє бронювання аудиторії за його ідентифікатором (KHPT-25).
+    /// </summary>
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CancelBooking(Guid id)
+    {
+        var validation = await _validator.ValidateCancellationAsync(id);
+
+        switch (validation.ResultType)
+        {
+            case BookingValidationResultType.NotFound:
+                return NotFound(new { message = validation.ErrorMessage });
+
+            case BookingValidationResultType.BadRequest:
+                return BadRequest(new { message = validation.ErrorMessage });
+
+            case BookingValidationResultType.Valid:
+            default:
+                break;
+        }
+
+        var deleted = await _bookingRepository.DeleteAsync(id);
+        if (!deleted)
+        {
+            return NotFound(new { message = $"Бронювання з ID {id} не знайдено." });
+        }
+
+        return NoContent();
+    }
 }
