@@ -1,0 +1,137 @@
+name: CD - Publish Docker Image to GHCR & Update Jira
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  packages: write
+  pull-requests: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-push-ghcr:
+    name: Build & Push Docker Image to GHCR
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.version }}
+      image_digest: ${{ steps.build_push.outputs.digest }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image to GHCR
+        id: build_push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Output published GHCR package info
+        run: |
+          IMAGE_LOWER=$(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          echo "Published Docker image: ${IMAGE_LOWER}:latest"
+          echo "Digest: ${{ steps.build_push.outputs.digest }}"
+
+  notify-jira:
+    name: Update Jira User Story after Merge
+    runs-on: ubuntu-latest
+    needs: build-and-push-ghcr
+    if: success()
+
+    steps:
+      - name: Comment & transition Jira issue (if Jira secrets are configured)
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+          REPO_LOWER: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'EOF'
+          import base64
+          import json
+          import os
+          import re
+          import urllib.request
+          import urllib.error
+
+          commit_msg = os.environ.get("COMMIT_MSG", "")
+          match = re.search(r"\b(KHPT-\d+)\b", commit_msg, re.IGNORECASE)
+          if not match:
+              print("No KHPT-XX issue key found in commit message; skipping Jira notification.")
+              raise SystemExit(0)
+
+          issue_key = match.group(1).upper()
+          print(f"Detected Jira issue key: {issue_key}")
+
+          base_url = os.environ.get("JIRA_BASE_URL", "").rstrip("/")
+          email = os.environ.get("JIRA_EMAIL", "")
+          api_token = os.environ.get("JIRA_API_TOKEN", "")
+
+          if not (base_url and email and api_token):
+              print("JIRA_BASE_URL / JIRA_EMAIL / JIRA_API_TOKEN secrets are not set. Skipping REST call (use MCP/TWG agent update instead).")
+              raise SystemExit(0)
+
+          repo = os.environ["REPO_LOWER"]
+          image_ref = f"ghcr.io/{repo.lower()}:latest"
+          commit_url = os.environ.get("COMMIT_URL", "")
+          auth = base64.b64encode(f"{email}:{api_token}".encode("utf-8")).decode("utf-8")
+          headers = {
+              "Authorization": f"Basic {auth}",
+              "Content-Type": "application/json",
+              "Accept": "application/json"
+          }
+
+          comment_adf = {
+              "body": {
+                  "type": "doc",
+                  "version": 1,
+                  "content": [
+                      {
+                          "type": "paragraph",
+                          "content": [
+                              {"type": "text", "text": "Автоматичне оновлення з GitHub Actions CD: зміни злито у main та Docker image опубліковано у GHCR: "},
+                              {"type": "text", "text": image_ref, "marks": [{"type": "code"}]},
+                              {"type": "text", "text": f" | Commit: {commit_url}"}
+                          ]
+                      }
+                  ]
+              }
+          }
+
+          req = urllib.request.Request(
+              f"{base_url}/rest/api/3/issue/{issue_key}/comment",
+              data=json.dumps(comment_adf).encode("utf-8"),
+              headers=headers,
+              method="POST"
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              print(f"Jira comment added to {issue_key}: HTTP {resp.status}")
+          EOF

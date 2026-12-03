@@ -1,0 +1,134 @@
+name: AI Code Review on Pull Request
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened ]
+
+permissions:
+  contents: read
+  pull-requests: write
+  models: read
+
+jobs:
+  ai-review:
+    name: Automated AI Code Review
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run AI Code Review on PR diff
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import subprocess
+          import urllib.request
+          import urllib.error
+
+          token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["REPO"]
+          pr_number = os.environ["PR_NUMBER"]
+          pr_title = os.environ["PR_TITLE"]
+          pr_body = os.environ.get("PR_BODY", "")
+          base_sha = os.environ["BASE_SHA"]
+          head_sha = os.environ["HEAD_SHA"]
+
+          diff = subprocess.check_output(
+              ["git", "diff", f"{base_sha}...{head_sha}", "--", "ClassroomManagement.Api", "ClassroomManagement.Tests"],
+              text=True,
+              errors="replace"
+          )
+
+          if not diff.strip():
+              print("No C# code changes detected in diff; skipping AI review.")
+              raise SystemExit(0)
+
+          # Truncate very large diffs safely
+          max_chars = 14000
+          if len(diff) > max_chars:
+              diff = diff[:max_chars] + "\n... [diff truncated]"
+
+          prompt = f"""You are a senior .NET 8 code reviewer performing an automated AI Code Review on a GitHub Pull Request.
+          Review the PR diff below against best practices for ASP.NET Core Web API, Entity Framework Core (PostgreSQL), REST semantics, error handling, edge cases, and xUnit tests.
+
+          Pull Request Title: {pr_title}
+          Pull Request Description:
+          {pr_body}
+
+          Git Diff:
+          ```diff
+          {diff}
+          ```
+
+          Respond in Ukrainian using clear Markdown with these sections:
+          1. **Короткий підсумок змін** (2-3 речення)
+          2. **Що зроблено добре** (2-3 пункти)
+          3. **Зауваження та рекомендації** (конкретні технічні зауваження щодо edge-cases, валідації, XML-документації, кодів статусів або тестів — якщо все ідеально після виправлень, чітко зазначте, що критичних зауважень немає)
+          4. **Вердикт**: `APPROVE` або `CHANGES_REQUESTED`
+          """
+
+          payload = {
+              "model": "openai/gpt-4o-mini",
+              "messages": [
+                  {"role": "system", "content": "You are an expert .NET 8 and software architecture code reviewer."},
+                  {"role": "user", "content": prompt}
+              ],
+              "temperature": 0.2,
+              "max_tokens": 1000
+          }
+
+          review_text = None
+          try:
+              req = urllib.request.Request(
+                  "https://models.github.ai/inference/chat/completions",
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                      "Accept": "application/vnd.github+json"
+                  },
+                  method="POST"
+              )
+              with urllib.request.urlopen(req, timeout=45) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+                  review_text = data["choices"][0]["message"]["content"]
+          except Exception as e:
+              print(f"GitHub Models API call failed: {e}")
+              # Fallback structured static check review so PR always receives automated feedback
+              has_tests = "ClassroomManagement.Tests" in diff
+              has_delete = "HttpDelete" in diff
+              review_text = (
+                  "### Автоматичний аналіз Pull Request\n\n"
+                  f"- Перевірка наявності ендпоінта видалення: {'✅ знайдено' if has_delete else '⚠️ не знайдено'}\n"
+                  f"- Перевірка оновлення модульних тестів: {'✅ знайдено' if has_tests else '⚠️ не знайдено'}\n"
+                  f"- Примітка: GitHub Models API повернув помилку (`{e}`), виконано базовий статичний аналіз.\n"
+              )
+
+          comment_body = f"## 🤖 Automated AI Code Review (Commit `{head_sha[:7]}`)\n\n{review_text}"
+
+          comment_req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments",
+              data=json.dumps({"body": comment_body}).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Content-Type": "application/json",
+                  "Accept": "application/vnd.github+json"
+              },
+              method="POST"
+          )
+          with urllib.request.urlopen(comment_req, timeout=30) as resp:
+              print(f"Posted AI review comment to PR #{pr_number}: HTTP {resp.status}")
+          EOF

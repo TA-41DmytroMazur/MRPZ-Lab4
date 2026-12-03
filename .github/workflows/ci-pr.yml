@@ -1,0 +1,32 @@
+name: CI - Pull Request Checks (.NET Build, Tests & Docker)
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened ]
+
+jobs:
+  build-test-docker:
+    name: Build .NET, Run xUnit Tests & Build Docker Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore NuGet dependencies
+        run: dotnet restore ClassroomManagementSystem.sln
+
+      - name: Build .NET solution (Release)
+        run: dotnet build ClassroomManagementSystem.sln --configuration Release --no-restore
+
+      - name: Run xUnit automated tests
+        run: dotnet test ClassroomManagementSystem.sln --configuration Release --no-build --verbosity normal
+
+      - name: Build Docker image (verification)
+        run: docker build -t classroom-management-api:pr-${{ github.event.pull_request.number }} .
