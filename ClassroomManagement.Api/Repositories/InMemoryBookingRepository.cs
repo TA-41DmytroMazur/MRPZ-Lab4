@@ -41,4 +41,10 @@ public class InMemoryBookingRepository : IBookingRepository
 
         return Task.FromResult(hasConflict);
     }
+
+    public Task<bool> DeleteAsync(Guid id)
+    {
+        var removed = _bookings.TryRemove(id, out _);
+        return Task.FromResult(removed);
+    }
 }

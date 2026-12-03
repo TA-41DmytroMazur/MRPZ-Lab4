@@ -108,4 +108,29 @@ public class BookingsController : ControllerBase
 
         return Ok(response);
     }
+
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CancelBooking(Guid id)
+    {
+        var validation = await _validator.ValidateCancellationAsync(id);
+
+        switch (validation.ResultType)
+        {
+            case BookingValidationResultType.NotFound:
+                return NotFound(new { message = validation.ErrorMessage });
+
+            case BookingValidationResultType.BadRequest:
+                return BadRequest(new { message = validation.ErrorMessage });
+
+            case BookingValidationResultType.Valid:
+            default:
+                break;
+        }
+
+        await _bookingRepository.DeleteAsync(id);
+        return NoContent();
+    }
 }

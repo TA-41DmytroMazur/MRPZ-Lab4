@@ -253,4 +253,65 @@ public class BookingTests
         isValid.Should().BeFalse();
         results.Should().Contain(r => r.ErrorMessage != null && r.ErrorMessage.Contains("щонайменше 2 символи"));
     }
+
+    [Fact] // KHPT-25: Скасування майбутнього бронювання дозволено
+    public async Task ValidateCancellationAsync_FutureBooking_ShouldReturnValid()
+    {
+        // Arrange
+        var booking = await _bookingRepo.AddAsync(new Booking
+        {
+            ClassroomId = _sampleClassroomId,
+            ReservedBy = "Доц. Коваленко",
+            StartTime = DateTime.UtcNow.AddHours(3),
+            EndTime = DateTime.UtcNow.AddHours(5)
+        });
+
+        // Act
+        var result = await _validator.ValidateCancellationAsync(booking.Id);
+
+        // Assert
+        result.ResultType.Should().Be(BookingValidationResultType.Valid);
+        result.ErrorMessage.Should().BeNull();
+    }
+
+    [Fact] // KHPT-25: Скасування неіснуючого бронювання повертає NotFound
+    public async Task ValidateCancellationAsync_NonExistentBooking_ShouldReturnNotFound()
+    {
+        // Act
+        var result = await _validator.ValidateCancellationAsync(Guid.NewGuid());
+
+        // Assert
+        result.ResultType.Should().Be(BookingValidationResultType.NotFound);
+        result.ErrorMessage.Should().Contain("не знайдено");
+    }
+
+    [Fact] // KHPT-25: Не можна скасувати бронювання, яке вже почалося або в минулому
+    public async Task ValidateCancellationAsync_StartedOrPastBooking_ShouldReturnBadRequest()
+    {
+        // Arrange
+        var booking = await _bookingRepo.AddAsync(new Booking
+        {
+            ClassroomId = _sampleClassroomId,
+            ReservedBy = "Доц. Коваленко",
+            StartTime = DateTime.UtcNow.AddMinutes(-15),
+            EndTime = DateTime.UtcNow.AddHours(1)
+        });
+
+        // Act
+        var result = await _validator.ValidateCancellationAsync(booking.Id);
+
+        // Assert
+        result.ResultType.Should().Be(BookingValidationResultType.BadRequest);
+        result.ErrorMessage.Should().Contain("вже почалося або завершилося");
+    }
+
+    [Fact] // KHPT-25: Порожній GUID при скасуванні повертає BadRequest
+    public async Task ValidateCancellationAsync_EmptyGuid_ShouldReturnBadRequest()
+    {
+        // Act
+        var result = await _validator.ValidateCancellationAsync(Guid.Empty);
+
+        // Assert
+        result.ResultType.Should().Be(BookingValidationResultType.BadRequest);
+    }
 }

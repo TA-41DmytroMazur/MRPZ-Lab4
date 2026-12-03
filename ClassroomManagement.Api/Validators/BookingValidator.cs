@@ -65,4 +65,25 @@ public class BookingValidator
 
         return new BookingValidationResult(BookingValidationResultType.Valid, null);
     }
+
+    public async Task<BookingValidationResult> ValidateCancellationAsync(Guid bookingId)
+    {
+        if (bookingId == Guid.Empty)
+        {
+            return new BookingValidationResult(BookingValidationResultType.BadRequest, "Некоректний ідентифікатор бронювання.");
+        }
+
+        var booking = await _bookingRepository.GetByIdAsync(bookingId);
+        if (booking == null)
+        {
+            return new BookingValidationResult(BookingValidationResultType.NotFound, $"Бронювання з ID {bookingId} не знайдено.");
+        }
+
+        if (booking.StartTime <= DateTime.UtcNow)
+        {
+            return new BookingValidationResult(BookingValidationResultType.BadRequest, "Неможливо скасувати бронювання, яке вже почалося або завершилося.");
+        }
+
+        return new BookingValidationResult(BookingValidationResultType.Valid, null);
+    }
 }

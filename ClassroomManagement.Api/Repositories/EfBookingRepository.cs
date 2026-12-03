@@ -65,6 +65,19 @@ public class EfBookingRepository : IBookingRepository
                 endUtc > b.StartTime);
     }
 
+    public async Task<bool> DeleteAsync(Guid id)
+    {
+        var booking = await _dbContext.Bookings.FindAsync(id);
+        if (booking == null)
+        {
+            return false;
+        }
+
+        _dbContext.Bookings.Remove(booking);
+        await _dbContext.SaveChangesAsync();
+        return true;
+    }
+
     private static DateTime EnsureUtc(DateTime value) => value.Kind switch
     {
         DateTimeKind.Utc => value,
